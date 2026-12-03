@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2d3d50">
+  <title>SuperMarket Arena</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #2d3d50; }
+    [hidden] { display: none !important; }
+    #unity-container {
+      position: fixed; inset: 0; overflow: hidden; box-sizing: border-box;
+    }
+    #leaderboard-insets {
+      position: absolute; visibility: hidden; pointer-events: none;
+      width: env(safe-area-inset-left, 0px); height: env(safe-area-inset-top, 0px);
+    }
+    #unity-canvas {
+      display: block; width: 100% !important; height: 100% !important;
+      min-width: 0; min-height: 0; outline: 0; touch-action: none;
+    }
+    #unity-loading-bar, #unity-warning {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      box-sizing: border-box;
+      width: max-content;
+      max-width: calc(100% - 32px);
+      text-align: center;
+    }
+    #unity-loading-bar { top: 50%; transform: translate(-50%, -50%); color: #f7fafc; }
+    #unity-loading-bar progress { display: block; width: min(60vw, 280px); margin: 0.65rem auto 0; accent-color: #ffcf44; }
+    #unity-warning { bottom: 1.5rem; padding: 0.55rem 0.8rem; border-radius: 0.45rem; background: #202b3a; color: #fafcff; }
+    #unity-fullscreen-button {
+      position: absolute;
+      z-index: 2;
+      top: calc(10px + env(safe-area-inset-top, 0px));
+      right: calc(148 * min(100vw / 1240, 100vh / 790) + env(safe-area-inset-right, 0px));
+      transform: skewX(-9deg);
+      width: 42px;
+      height: 31px;
+      border: 2px solid #410c19;
+      border-radius: 2px;
+      background: #ffe5a1;
+      box-shadow: 2px 2px #410c19;
+      color: #410c19;
+      font: bold 23px/1 system-ui, sans-serif;
+      cursor: pointer;
+    }
+    @media (pointer: coarse) {
+      #unity-fullscreen-button { width: 46px; height: 44px; }
+    }
+    #unity-fullscreen-button:focus-visible { outline: 2px solid #ffcf44; outline-offset: 3px; }
+    dialog { color: #39131a; background: #fff4d5; border: 3px solid #613149; padding: 18px; max-height: 85dvh; }
+    dialog::backdrop { background: #170913aa; }
+    dialog form { display: grid; gap: 12px; width: min(260px,65vw); }
+    dialog label { display: grid; gap: 4px; font-weight: bold; }
+    dialog input, dialog select, dialog button { font: inherit; padding: 7px; }
+    dialog menu { display: flex; justify-content: space-between; padding: 0; margin: 4px 0 0; }
+  </style>
+</head>
+<body>
+  <main id="unity-container">
+    <div id="leaderboard-insets" aria-hidden="true"></div>
+    <canvas id="unity-canvas" tabindex="0" aria-label="SuperMarket Arena"></canvas>
+    <div id="unity-loading-bar" role="status">
+      Loading game
+      <progress aria-label="Loading progress" value="0" max="1"></progress>
+    </div>
+    <div id="unity-warning" role="alert" hidden></div>
+    <button id="unity-fullscreen-button" type="button" aria-label="Enter fullscreen" aria-pressed="false" title="Enter fullscreen" hidden>⛶</button>
+    <dialog id="profile">
+      <form method="dialog">
+        <label><span>Nickname</span><input name="nickname" maxlength="16" autocomplete="nickname"></label>
+        <label><span>Bots</span><select name="bots"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+        <menu><button value="cancel" type="button">Cancel</button><button value="save">Save</button></menu>
+      </form>
+    </dialog>
+    <dialog id="room-password" aria-labelledby="room-password-label">
+      <form method="dialog">
+        <label><span id="room-password-label">Party password</span><input type="password" name="password" maxlength="64"></label>
+        <menu><button value="cancel" type="button">Cancel</button><button value="submit">Join</button></menu>
+      </form>
+    </dialog>
+  </main>
+  <script>
+    const container = document.getElementById('unity-container');
+    const canvas = document.getElementById('unity-canvas');
+    const loading = document.getElementById('unity-loading-bar');
+    const progressBar = loading.querySelector('progress');
+    const warning = document.getElementById('unity-warning');
+    const fullscreen = document.getElementById('unity-fullscreen-button');
+    let warningTimeout;
+
+    function showMessage(message, type) {
+      clearTimeout(warningTimeout);
+      warning.textContent = message;
+      warning.hidden = false;
+      if (type !== 'error') warningTimeout = setTimeout(() => { warning.hidden = true; }, 5000);
+    }
+
+    function showLoadError(message) {
+      loading.hidden = true;
+      showMessage(`Could not load the game. ${message}`, 'error');
+    }
+
+    fullscreen.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await container.requestFullscreen();
+        canvas.focus({ preventScroll: true });
+      } catch {
+        showMessage('The browser could not enter fullscreen.', 'warning');
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      const active = document.fullscreenElement === container;
+      const label = active ? 'Exit fullscreen' : 'Enter fullscreen';
+      fullscreen.setAttribute('aria-label', label);
+      fullscreen.setAttribute('aria-pressed', String(active));
+      fullscreen.title = label;
+    });
+
+    const config = {
+      dataUrl: 'Build/WebBuild-0.1.48.data',
+      frameworkUrl: 'Build/WebBuild-0.1.48.framework.js',
+      codeUrl: 'Build/WebBuild-0.1.48.wasm',
+      streamingAssetsUrl: 'StreamingAssets',
+      companyName: 'DefaultCompany',
+      productName: 'SuperMarket Arena',
+      productVersion: '0.1.48',
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      matchWebGLToCanvasSize: true,
+      showBanner: showMessage
+    };
+
+    const loaderReady = new Promise((resolve, reject) => {
+      const loader = document.createElement('script');
+      loader.onload = resolve;
+      loader.onerror = () => reject(new Error('The game loader is unavailable.'));
+      loader.src = 'Build/WebBuild-0.1.48.loader.js';
+      document.body.appendChild(loader);
+    });
+
+    // The public host can embed a transport for size-limited responses here.
+    let prepareBuild = null;
+    prepareBuild = (config, urls, bar) => (async function loadCompressedAssets(config, urls, bar, assets) {
+    if (typeof DecompressionStream !== 'function') {
+        prepareBuild = null;
+        return;
+    }
+    let received = 0;
+    const total = assets.reduce((sum, asset) => sum + asset.packed, 0);
+    try {
+        const parts = await Promise.all(assets.map(async asset => {
+            const response = await fetch(config[asset.key] + '.gz');
+            if (!response.ok || !response.body) throw new Error('Compressed asset unavailable');
+            const meter = new TransformStream({
+                transform(chunk, controller) {
+                    received += chunk.length;
+                    bar.value = .85 * received / total;
+                    controller.enqueue(chunk);
+                }
+            });
+            const data = await new Response(response.body.pipeThrough(meter)
+                .pipeThrough(new DecompressionStream('gzip'))).blob();
+            if (data.size !== asset.raw) throw new Error('Incomplete game asset');
+            return new Blob([data], { type: asset.type });
+        }));
+        assets.forEach((asset, index) => {
+            config[asset.key] = URL.createObjectURL(parts[index]);
+            urls.push(config[asset.key]);
+        });
+    } catch (error) {
+        prepareBuild = null;
+        bar.value = 0;
+    }
+})(config, urls, bar, [{"key":"dataUrl","type":"application/octet-stream","raw":20648501,"packed":12452257},{"key":"codeUrl","type":"application/wasm","raw":32256162,"packed":10199387}]);
+
+    async function startGame() {
+      const blobs = [];
+      try {
+        await Promise.all([loaderReady, prepareBuild?.(config, blobs, progressBar)]);
+        const game = await createUnityInstance(canvas, config, value => {
+          progressBar.value = prepareBuild ? 0.85 + value * 0.15 : value;
+        });
+        const probe = document.getElementById('leaderboard-insets');
+        const profile = document.getElementById('profile');
+        const fields = profile.querySelector('form').elements;
+        window.arenaOpenProfile = (name,bots,nameOnly) => {
+          fields.bots.closest('label').hidden = nameOnly;
+          fields.nickname.oninput = nameOnly ? () => game.SendMessage('Prototype HUD','PreviewNickname',fields.nickname.value) : null;
+          fields.nickname.value = name;
+          fields.bots.value = String(bots);
+          profile.returnValue = '';
+          profile.showModal();
+          fields.nickname.focus();
+        };
+        profile.querySelector('[value="cancel"]').onclick = () => profile.close('cancel');
+        profile.onclose = () => {
+          const value = profile.returnValue === 'save' ? fields.bots.value + '|' + fields.nickname.value : '';
+          game.SendMessage('Prototype HUD','ClosePlayerProfile',value);
+          canvas.focus({preventScroll:true});
+        };
+        const passwordDialog = document.getElementById('room-password');
+        const password = passwordDialog.querySelector('input');
+        const passwordLabel = passwordDialog.querySelector('span');
+        const cancelPassword = passwordDialog.querySelector('[value="cancel"]');
+        const submitPassword = passwordDialog.querySelector('[value="submit"]');
+        cancelPassword.onclick = () => passwordDialog.close('cancel');
+        password.oninvalid = () => password.setCustomValidity('Enter the party password.');
+        password.oninput = () => password.setCustomValidity('');
+        window.arenaOpenRoomPassword = creating => {
+          passwordLabel.textContent = creating ? 'Party password (optional)' : 'Party password';
+          submitPassword.textContent = creating ? 'Host' : 'Join';
+          password.autocomplete = creating ? 'new-password' : 'current-password';
+          password.required = !creating;
+          password.value = '';
+          password.setCustomValidity('');
+          passwordDialog.returnValue = '';
+          passwordDialog.showModal();
+          password.focus();
+        };
+        passwordDialog.onclose = () => {
+          const value = passwordDialog.returnValue === 'submit' ? 'submit|' + password.value : '';
+          password.value = '';
+          game.SendMessage('Prototype HUD', 'CloseRoomPassword', value);
+          canvas.focus({preventScroll:true});
+        };
+        function positionLeaderboard() {
+          const bounds = canvas.getBoundingClientRect();
+          if (!bounds.width || !bounds.height) return;
+          game.SendMessage('Prototype HUD', 'SetLeaderboardLeft', probe.offsetWidth / bounds.width);
+          game.SendMessage('Prototype HUD', 'SetLeaderboardTop', probe.offsetHeight / bounds.height);
+        }
+        const observer = new ResizeObserver(positionLeaderboard);
+        observer.observe(probe);
+        observer.observe(canvas);
+        positionLeaderboard();
+        loading.hidden = true;
+        canvas.focus({ preventScroll: true });
+        // The player resolves while the Unity splash is still up. Keep the
+        // browser button hidden until that splash has left the screen.
+        window.arenaShowFullscreen = () => {
+          fullscreen.hidden = !document.fullscreenEnabled;
+        };
+        window.setTimeout(() => window.arenaShowFullscreen(), 3200);
+      } catch (error) {
+        showLoadError(error);
+      } finally {
+        blobs.forEach(url => URL.revokeObjectURL(url));
+      }
+    }
+    startGame();
+  </script>
+</body>
+</html>
