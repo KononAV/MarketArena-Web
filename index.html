@@ -59,6 +59,7 @@
     dialog input, dialog select, dialog button { font: inherit; padding: 7px; }
     dialog menu { display: flex; justify-content: space-between; padding: 0; margin: 4px 0 0; }
   </style>
+<link rel="preload" as="script" href="Build/WebBuild.framework.ee6987b130e09276.js">
 </head>
 <body>
   <main id="unity-container">
@@ -124,13 +125,13 @@
     });
 
     const config = {
-      dataUrl: 'Build/WebBuild-0.1.48.data',
-      frameworkUrl: 'Build/WebBuild-0.1.48.framework.js',
-      codeUrl: 'Build/WebBuild-0.1.48.wasm',
+      dataUrl: 'Build/WebBuild.data',
+      frameworkUrl: 'Build/WebBuild.framework.ee6987b130e09276.js',
+      codeUrl: 'Build/WebBuild.wasm',
       streamingAssetsUrl: 'StreamingAssets',
       companyName: 'DefaultCompany',
       productName: 'SuperMarket Arena',
-      productVersion: '0.1.48',
+      productVersion: '0.1.49',
       devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       matchWebGLToCanvasSize: true,
       showBanner: showMessage
@@ -140,44 +141,53 @@
       const loader = document.createElement('script');
       loader.onload = resolve;
       loader.onerror = () => reject(new Error('The game loader is unavailable.'));
-      loader.src = 'Build/WebBuild-0.1.48.loader.js';
+      loader.src = 'Build/WebBuild.loader.7b6f7ee0e7fe0526.js';
       document.body.appendChild(loader);
     });
 
     // The public host can embed a transport for size-limited responses here.
     let prepareBuild = null;
-    prepareBuild = (config, urls, bar) => (async function loadCompressedAssets(config, urls, bar, assets) {
-    if (typeof DecompressionStream !== 'function') {
-        prepareBuild = null;
-        return;
-    }
+    prepareBuild = (config, urls, bar) => (async function downloadParts(config, urls, progressBar, assets) {
+    const pending = [];
+    let total = 0;
     let received = 0;
-    const total = assets.reduce((sum, asset) => sum + asset.packed, 0);
-    try {
-        const parts = await Promise.all(assets.map(async asset => {
-            const response = await fetch(config[asset.key] + '.gz');
-            if (!response.ok || !response.body) throw new Error('Compressed asset unavailable');
-            const meter = new TransformStream({
-                transform(chunk, controller) {
-                    received += chunk.length;
-                    bar.value = .85 * received / total;
-                    controller.enqueue(chunk);
-                }
-            });
-            const data = await new Response(response.body.pipeThrough(meter)
-                .pipeThrough(new DecompressionStream('gzip'))).blob();
-            if (data.size !== asset.raw) throw new Error('Incomplete game asset');
-            return new Blob([data], { type: asset.type });
-        }));
-        assets.forEach((asset, index) => {
-            config[asset.key] = URL.createObjectURL(parts[index]);
-            urls.push(config[asset.key]);
+    for (const asset of assets) {
+        asset.parts = new Array(asset.chunks.length);
+        asset.chunks.forEach(([hash, bytes], index) => {
+            total += bytes;
+            pending.push({ asset, index, hash, bytes });
         });
-    } catch (error) {
-        prepareBuild = null;
-        bar.value = 0;
     }
-})(config, urls, bar, [{"key":"dataUrl","type":"application/octet-stream","raw":20648501,"packed":12452257},{"key":"codeUrl","type":"application/wasm","raw":32256162,"packed":10199387}]);
+    pending.sort((a, b) => b.bytes - a.bytes);
+    let next = 0;
+    async function worker() {
+        while (next < pending.length) {
+            const { asset, index, hash, bytes } = pending[next++];
+            for (let attempt = 0; ; attempt++) {
+                try {
+                    const response = await fetch('Build/chunk.' + hash + '.bin');
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    const part = await response.blob();
+                    const expected = Math.min(asset.partSize, asset.size - index * asset.partSize);
+                    if (part.size !== expected) throw new Error('Incomplete game download');
+                    asset.parts[index] = part;
+                    received += bytes;
+                    progressBar.value = 0.85 * received / total;
+                    break;
+                } catch (error) {
+                    if (attempt === 2) throw error;
+                    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
+    for (const asset of assets) {
+        const url = URL.createObjectURL(new Blob(asset.parts, { type: asset.mime }));
+        config[asset.key] = url;
+        urls.push(url);
+    }
+})(config, urls, bar, [{"key":"dataUrl","mime":"application/octet-stream","partSize":1048576,"size":20913681,"chunks":[["12b4322b25c680e7",889043],["5e4329c3f410302b",877698],["92f70bc521214671",844303],["1a2b4576615ea36b",670294],["f1e1ef377615ccab",743089],["8287ba5ecc7b34e2",809668],["aebd707ace941c46",874885],["ba4aee72b32c8380",845034],["7e98e98912520192",764517],["ead23ae6da084770",734581],["c6af63ce4635fe01",830392],["f35345e8a041586b",299882],["5521199387939c84",241738],["e28f748fa4ac9336",227199],["647ff63d2e2f2b2e",261954],["7d9a53d863cac5b8",366974],["e43854d57beef767",249709],["a941e75d51b14a38",167761],["4ff31d4dbeee72c0",169776],["70013951353a9c5a",119119]]},{"key":"codeUrl","mime":"application/wasm","partSize":2097152,"size":47192620,"chunks":[["e17107b1f822a609",478058],["137c7241c9b9bb58",110869],["d465b4f78c48a79d",269606],["68caf90291bc1bd3",329555],["0d812074c2e7c38c",336480],["c15b020cb4c09e91",236810],["399581c024886e86",387636],["1833ea16044e94da",290174],["7e92c51a41589574",280803],["de25d2b1053e48ad",243695],["fa4df16ccf4fc192",401778],["304747abaa155010",396011],["9589c7cdae4956f7",243242],["00ac8b740c78f19c",563204],["349565fc456513d9",574315],["dd068fa98b8f210a",667928],["2ec895661616fd2a",530530],["332f2d26ca2a98cc",594965],["5e1c438a0e7a3dd3",520745],["99fa916972960d9a",456110],["cb3ef3f3aa3d8a76",261993],["f9d8d38538cbd493",664642],["a95cfd2f49bea80c",368508]]}]);
 
     async function startGame() {
       const blobs = [];
